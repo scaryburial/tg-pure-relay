@@ -1,0 +1,13 @@
+{
+  "name": "tg-pure-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "无广告的 Telegram 私聊双向中继 Bot（Cloudflare Worker）",
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "license": "MIT"
+}
