@@ -1,0 +1,5 @@
+# 复制为 .dev.vars 仅用于 wrangler dev 本地调试；不要提交 .dev.vars。
+BOT_TOKEN=123456:replace-with-botfather-token
+ADMIN_ID=123456789
+WEBHOOK_SECRET=replace-with-random-webhook-secret
+SETUP_KEY=replace-with-random-setup-key
