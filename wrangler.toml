@@ -1,0 +1,11 @@
+# 用 Wrangler 命令行部署时使用；在 Cloudflare 网页控制台直接粘贴代码则不需要这个文件。
+name = "tg-pure-relay"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+
+# 本地 npx wrangler dev 时用；线上真实值用 `npx wrangler secret put` 单独设置。
+[vars]
+
+[[kv_namespaces]]
+binding = "RELAY_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
