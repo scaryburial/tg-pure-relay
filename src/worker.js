@@ -92,6 +92,13 @@ function clean(value, maxLength = 128) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
+/** 一行简短的发送者标签，用于“转发被关闭、退回复制”时标明是谁。 */
+function senderLabel(from) {
+  const name = clean([from.first_name, from.last_name].filter(Boolean).join(" "), 80) || "未设置";
+  const username = from.username ? `@${clean(from.username, 64)}` : "未设置";
+  return `${name}（${username}，ID ${from.id}）`;
+}
+
 /** 首次联系时发给管理员的一张纯文本信息卡，不包含任何外链。 */
 function contactCard(from) {
   const name = clean([from.first_name, from.last_name].filter(Boolean).join(" "), 80) || "未设置";
@@ -119,26 +126,45 @@ async function handleUser(env, message) {
     return;
   }
 
-  // 1. 把用户消息原样复制给管理员（不显示“转发自”，不改变消息类型）。
-  const copied = await tryTg(env, "copyMessage", {
+  // 1. 优先“转发”给管理员：Telegram 会在每条消息上显示发送者昵称与头像，
+  //    管理员能一眼分清是谁在说话。管理员回复仍用 copyMessage，用户看不到管理员账号。
+  //    若对方关闭了转发（受保护内容），退回 copyMessage，并补一条发送者标签。
+  const forwarded = await tryTg(env, "forwardMessage", {
     chat_id: adminId,
     from_chat_id: message.chat.id,
     message_id: message.message_id,
   });
+  let delivered = forwarded;
+  if (!forwarded.ok) {
+    delivered = await tryTg(env, "copyMessage", {
+      chat_id: adminId,
+      from_chat_id: message.chat.id,
+      message_id: message.message_id,
+    });
+  }
 
-  if (!copied.ok) {
+  if (!delivered.ok) {
     await tryTg(env, "sendMessage", {
       chat_id: adminId,
-      text: `转发失败：${copied.description || copied.error}\n用户 ID：${from.id}`,
+      text: `转发失败：${delivered.description || delivered.error}\n用户 ID：${from.id}`,
     });
     await tryTg(env, "sendMessage", { chat_id: from.id, text: MESSAGES.unsupported });
     return;
   }
 
+  // 转发被对方关闭时，复制成功后补一条发送者标签，管理员仍能分辨是谁。
+  if (!forwarded.ok) {
+    await tryTg(env, "sendMessage", {
+      chat_id: adminId,
+      text: `来自：${senderLabel(from)}`,
+      reply_to_message_id: delivered.result.message_id,
+    });
+  }
+
   // 2. 记录“管理员看到的这条消息 → 用户 ID”，管理员回复时据此找回用户。
   let routeWarned = false;
   try {
-    await bindRoute(kv, copied.result.message_id, from.id);
+    await bindRoute(kv, delivered.result.message_id, from.id);
   } catch (error) {
     console.error(`[kv] bind copied message failed: ${error?.message || error}`);
     routeWarned = true;

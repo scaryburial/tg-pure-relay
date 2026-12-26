@@ -50,7 +50,7 @@ beforeEach(() => {
     if (failMethods.has(method)) {
       return Response.json({ ok: false, error_code: 400, description: failMethods.get(method) });
     }
-    if (method === "copyMessage" || method === "sendMessage") {
+    if (method === "copyMessage" || method === "forwardMessage" || method === "sendMessage") {
       return Response.json({ ok: true, result: { message_id: nextMessageId++ } });
     }
     if (method === "setWebhook" || method === "setMyCommands") {
@@ -114,9 +114,9 @@ test("/start 只回欢迎语，不通知管理员，也不写路由", async () =
   assert.equal(env.RELAY_KV.store.size, 0);
 });
 
-test("首次私聊：复制给管理员、发信息卡并保存两条路由；第二条消息不再发卡", async () => {
+test("首次私聊：转发给管理员、发信息卡并保存两条路由；第二条消息不再发卡", async () => {
   await handleUpdate(env, userUpdate(1, "你好"));
-  assert.deepEqual(methods(), ["copyMessage", "sendMessage"]);
+  assert.deepEqual(methods(), ["forwardMessage", "sendMessage"]);
 
   assert.deepEqual(calls[0].body, { chat_id: ADMIN, from_chat_id: USER, message_id: 11 });
   assert.equal(calls[1].body.chat_id, ADMIN);
@@ -131,9 +131,19 @@ test("首次私聊：复制给管理员、发信息卡并保存两条路由；�
 
   calls.length = 0;
   await handleUpdate(env, userUpdate(2, "第二条"));
-  assert.deepEqual(methods(), ["copyMessage"]);
+  assert.deepEqual(methods(), ["forwardMessage"]);
   assert.deepEqual(calls[0].body, { chat_id: ADMIN, from_chat_id: USER, message_id: 12 });
   assert.equal(env.RELAY_KV.store.get("route:502"), "42");
+});
+
+test("对方关闭转发时退回复制，并补发送者标签", async () => {
+  failMethods.set("forwardMessage", "Bad Request: chat forwarded content is protected");
+  await handleUpdate(env, userUpdate(1, "受保护消息"));
+  assert.deepEqual(methods(), ["forwardMessage", "copyMessage", "sendMessage", "sendMessage"]);
+  assert.equal(calls[1].body.chat_id, ADMIN);
+  assert.match(calls[2].body.text, /^来自：小明 王（@ming，ID 42）/);
+  assert.equal(calls[2].body.reply_to_message_id, 500);
+  assert.equal(env.RELAY_KV.store.get("route:500"), "42");
 });
 
 test("管理员回复被复制的消息，原样复制回用户", async () => {
@@ -166,13 +176,14 @@ test("管理员回复无法识别的消息时不会外发", async () => {
   assert.deepEqual(calls[0].body, { chat_id: ADMIN, text: MESSAGES.routeMissing });
 });
 
-test("用户消息无法复制时：告知管理员和用户，且不保存路由", async () => {
+test("用户消息无法转发也无法复制时：告知管理员和用户，且不保存路由", async () => {
+  failMethods.set("forwardMessage", "Bad Request: message can't be forwarded");
   failMethods.set("copyMessage", "Bad Request: message can't be copied");
   await handleUpdate(env, userUpdate(1, "无法复制的消息"));
-  assert.deepEqual(methods(), ["copyMessage", "sendMessage", "sendMessage"]);
-  assert.equal(calls[1].body.chat_id, ADMIN);
-  assert.match(calls[1].body.text, /转发失败/);
-  assert.deepEqual(calls[2].body, { chat_id: USER, text: MESSAGES.unsupported });
+  assert.deepEqual(methods(), ["forwardMessage", "copyMessage", "sendMessage", "sendMessage"]);
+  assert.equal(calls[2].body.chat_id, ADMIN);
+  assert.match(calls[2].body.text, /转发失败/);
+  assert.deepEqual(calls[3].body, { chat_id: USER, text: MESSAGES.unsupported });
   assert.equal(env.RELAY_KV.store.size, 0);
 });
 
@@ -207,7 +218,7 @@ test("Webhook 缺少或带错密钥时返回 403 且不转发；正确密钥时�
   res = await worker.fetch(makeRequest({ "X-Telegram-Bot-Api-Secret-Token": "hook-secret" }), env, ctx);
   assert.equal(res.status, 200);
   await Promise.all(ctx.promises);
-  assert.deepEqual(methods(), ["copyMessage", "sendMessage"]);
+  assert.deepEqual(methods(), ["forwardMessage", "sendMessage"]);
 });
 
 test("忽略群组消息和来自 Bot 的消息", async () => {
